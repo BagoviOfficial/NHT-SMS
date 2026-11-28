@@ -1,7 +1,6 @@
 import json
-from django.shortcuts import render, redirect
+from django.shortcuts import redirect
 from django.views import View
-from django.views.generic import TemplateView
 from django.http import JsonResponse, HttpResponse
 from django.contrib import messages
 from django.utils import timezone
@@ -9,7 +8,11 @@ from django.core.exceptions import ValidationError
 
 from rest_framework import views, viewsets, status
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+
+from nht_sacco.config.mui import render_mui_app
 
 from .models import (
     SystemConfiguration,
@@ -18,6 +21,9 @@ from .models import (
     IntegrationHealthLog,
     ConfigCategory,
     ConfigDataType,
+    CompanyProfile,
+    BrandingVersion,
+    NumberSequence,
 )
 from .crypto import CryptoService
 from .services import ConfigurationService
@@ -39,6 +45,9 @@ from .serializers import (
     ConfigurationChangeRequestSerializer,
     ConfigurationChangeRequestCreateSerializer,
     ConfigurationChangeReviewSerializer,
+    CompanyProfileSerializer,
+    BrandingVersionSerializer,
+    NumberSequenceSerializer,
 )
 
 
@@ -46,43 +55,20 @@ from .serializers import (
 # Web Administration Portal Views
 # ==============================================================================
 
-class SystemSettingsView(AuditorOrAdminRequiredMixin, TemplateView):
+class SystemSettingsView(AuditorOrAdminRequiredMixin, View):
     """
     Main Administration & Configuration Centre Web Portal.
-    Presents categorized settings, secrets masking, rollback timeline, and live diagnostics.
+    Renders the unified Material UI SPA directly on the Settings & Branding route.
     """
-    template_name = 'admin/settings/settings_index.html'
-
-    def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        all_configs = SystemConfiguration.objects.all().order_by('category', 'key')
-        
-        # Prepare masked/display values for each item
-        configs_by_cat = {
-            ConfigCategory.INTEGRATIONS: [],
-            ConfigCategory.BUSINESS: [],
-            ConfigCategory.APPLICATION: [],
-            ConfigCategory.SECURITY: [],
-            ConfigCategory.SYSTEM: [],
-        }
-
-        for c in all_configs:
-            if c.is_secret:
-                c.display_val = CryptoService.mask_secret(c.raw_value)
-            else:
-                c.display_val = ConfigurationService._cast_value(c.raw_value, c.data_type, is_secret=False)
-            
-            cat_list = configs_by_cat.get(c.category)
-            if cat_list is not None:
-                cat_list.append(c)
-
-        ctx['configs_by_cat'] = configs_by_cat
-        ctx['categories'] = ConfigCategory.choices
-        ctx['active_tab'] = self.request.GET.get('tab', 'INTEGRATIONS')
-        ctx['history_logs'] = ConfigurationHistory.objects.all().select_related('setting').order_by('-timestamp')[:20]
-        ctx['health_logs'] = IntegrationHealthLog.objects.all().order_by('-tested_at')[:10]
-        ctx['is_auditor_only'] = getattr(self.request.user, 'role', None) == 'AUDITOR' and not self.request.user.is_superuser
-        return ctx
+    def get(self, request, *args, **kwargs):
+        is_auditor_only = getattr(request.user, 'role', None) == 'AUDITOR' and not request.user.is_superuser
+        return render_mui_app(
+            request,
+            initial_route='settings',
+            page_title='System Configuration & Branding',
+            page_data={'is_auditor_only': is_auditor_only},
+            extra_context={'is_auditor_only': is_auditor_only},
+        )
 
 
 class SystemSettingsUpdateView(SystemAdminRequiredMixin, View):
@@ -208,25 +194,9 @@ class ProviderConnectionTestView(AuditorOrAdminRequiredMixin, View):
     """
     def post(self, request, *args, **kwargs):
         provider = request.POST.get('provider', '').lower()
-        if provider == 'daraja':
-            res = DiagnosticService.check_daraja()
-        elif provider == 'africastalking':
-            res = DiagnosticService.check_africastalking()
-        elif provider == 'whatsapp':
-            res = DiagnosticService.check_whatsapp()
-        elif provider == 'smtp':
-            res = DiagnosticService.check_smtp()
-        elif provider == 'postgresql':
-            res = DiagnosticService.check_database()
-        elif provider == 'redis':
-            res = DiagnosticService.check_redis()
-        elif provider == 'celery':
-            res = DiagnosticService.check_celery()
-        elif provider == 'all':
-            res = DiagnosticService.run_all_diagnostics(user=request.user)
-        else:
+        res = DiagnosticService.run_provider_check(provider, user=request.user)
+        if res is None:
             return JsonResponse({'status': 'error', 'message': f"Unknown provider '{provider}'"}, status=400)
-
         return JsonResponse(res)
 
 
@@ -243,6 +213,26 @@ class ConfigurationViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsAuditorOrSystemAdmin]
     filterset_fields = ['category', 'is_secret', 'data_type']
     search_fields = ['key', 'title', 'description']
+
+    @action(detail=True, methods=['get'])
+    def history(self, request, pk=None):
+        config = self.get_object()
+        entries = config.history.order_by('-version')[:25]
+        return Response(ConfigurationHistorySerializer(entries, many=True).data)
+
+
+class NumberSequenceViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = NumberSequence.objects.all().order_by('prefix', '-year')
+    serializer_class = NumberSequenceSerializer
+    permission_classes = [IsAuditorOrSystemAdmin]
+    search_fields = ['prefix']
+
+
+class IntegrationHealthLogViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = IntegrationHealthLog.objects.all().order_by('-tested_at')
+    serializer_class = IntegrationHealthLogSerializer
+    permission_classes = [IsAuditorOrSystemAdmin]
+    filterset_fields = ['service_name', 'status']
 
 
 class ConfigurationUpdateAPIView(views.APIView):
@@ -375,24 +365,7 @@ class ProviderTestAPIView(views.APIView):
         serializer = ConnectionTestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         provider = serializer.validated_data['provider']
-
-        if provider == 'daraja':
-            res = DiagnosticService.check_daraja()
-        elif provider == 'africastalking':
-            res = DiagnosticService.check_africastalking()
-        elif provider == 'whatsapp':
-            res = DiagnosticService.check_whatsapp()
-        elif provider == 'smtp':
-            res = DiagnosticService.check_smtp()
-        elif provider == 'postgresql':
-            res = DiagnosticService.check_database()
-        elif provider == 'redis':
-            res = DiagnosticService.check_redis()
-        elif provider == 'celery':
-            res = DiagnosticService.check_celery()
-        elif provider == 'all':
-            res = DiagnosticService.run_all_diagnostics(user=request.user)
-
+        res = DiagnosticService.run_provider_check(provider, user=request.user)
         return Response(res, status=status.HTTP_200_OK)
 
 
@@ -466,3 +439,131 @@ class ConfigurationChangeRequestViewSet(viewsets.ReadOnlyModelViewSet):
             return Response(ConfigurationChangeRequestSerializer(updated).data, status=status.HTTP_200_OK)
         except ValidationError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CompanyProfileAPIView(views.APIView):
+    """
+    Centralized Company Profile & Branding endpoint.
+    Read: Super Admin, Chairman, Auditor.
+    Write / Logo Upload / Replace: Super Admin only.
+    """
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return [IsAuditorOrSystemAdmin()]
+        return [IsSystemAdminUser()]
+
+    def get(self, request, *args, **kwargs):
+        profile = CompanyProfile.get_active()
+        return Response(CompanyProfileSerializer(profile).data, status=status.HTTP_200_OK)
+
+    def _save_profile(self, request):
+        from nht_sacco.apps.audit.models import AuditAction, AuditLog, AuditOutcome
+        profile = CompanyProfile.get_active()
+        notes = (request.data.get('change_notes') or 'Updated company profile & branding').strip()
+        serializer = CompanyProfileSerializer(profile, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        updated = serializer.save(updated_by=request.user)
+        version_obj = updated.create_branding_version(user=request.user, notes=notes, bump_version=True)
+        AuditLog.log_action(
+            actor=request.user,
+            action=AuditAction.UPDATE,
+            entity_type='CompanyProfile',
+            entity_id=f"v{version_obj.version_number}",
+            outcome=AuditOutcome.SUCCESS,
+            notes=f"Updated Company Profile & Branding to v{version_obj.version_number}: {notes}",
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        return Response(CompanyProfileSerializer(updated).data, status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        return self._save_profile(request)
+
+    def put(self, request, *args, **kwargs):
+        return self._save_profile(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save_profile(request)
+
+
+class CompanyProfileLogoDeleteAPIView(views.APIView):
+    """
+    Removes active company logo or monochrome logo and archives a new BrandingVersion.
+    """
+    permission_classes = [IsSystemAdminUser]
+
+    def delete(self, request, *args, **kwargs):
+        from nht_sacco.apps.audit.models import AuditAction, AuditLog, AuditOutcome
+        profile = CompanyProfile.get_active()
+        logo_type = (request.query_params.get('type') or 'primary').lower()
+        if logo_type == 'monochrome':
+            if profile.monochrome_logo and profile.monochrome_logo.name:
+                profile.monochrome_logo.delete(save=False)
+            profile.monochrome_logo = None
+            profile.save(update_fields=['monochrome_logo', 'updated_at'])
+            msg = 'Removed monochrome company logo'
+        else:
+            if profile.logo and profile.logo.name:
+                profile.logo.delete(save=False)
+            profile.logo = None
+            profile.save(update_fields=['logo', 'updated_at'])
+            msg = 'Removed primary company logo'
+
+        version_obj = profile.create_branding_version(user=request.user, notes=msg, bump_version=True)
+        AuditLog.log_action(
+            actor=request.user,
+            action=AuditAction.UPDATE,
+            entity_type='CompanyProfile',
+            entity_id=f"v{version_obj.version_number}",
+            outcome=AuditOutcome.SUCCESS,
+            notes=msg,
+            ip_address=request.META.get('REMOTE_ADDR'),
+        )
+        return Response(CompanyProfileSerializer(profile).data, status=status.HTTP_200_OK)
+
+
+class CompanyProfileVersionsAPIView(views.APIView):
+    permission_classes = [IsAuditorOrSystemAdmin]
+
+    def get(self, request, *args, **kwargs):
+        profile = CompanyProfile.get_active()
+        versions = profile.versions.select_related('created_by').order_by('-version_number')[:50]
+        return Response(BrandingVersionSerializer(versions, many=True).data, status=status.HTTP_200_OK)
+
+
+class CompanyProfileLogoAssetView(views.APIView):
+    """
+    Streams validated PNG/JPEG logo bytes for active or versioned branding snapshots.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request, *args, **kwargs):
+        from django.http import Http404
+        profile = CompanyProfile.get_active()
+        ver_param = request.query_params.get('version')
+        logo_type = (request.query_params.get('type') or 'primary').lower()
+
+        file_field = None
+        if ver_param and ver_param.isdigit():
+            ver_obj = BrandingVersion.objects.filter(company_profile=profile, version_number=int(ver_param)).first()
+            if ver_obj:
+                file_field = ver_obj.monochrome_logo_archive if logo_type == 'monochrome' else ver_obj.logo_archive
+        else:
+            file_field = profile.monochrome_logo if logo_type == 'monochrome' else profile.logo
+
+        if not file_field or not file_field.name:
+            raise Http404("No logo uploaded.")
+
+        try:
+            file_field.open('rb')
+            data = file_field.read()
+            file_field.close()
+        except Exception:
+            raise Http404("Logo file unavailable.")
+
+        content_type = 'image/png' if file_field.name.lower().endswith('.png') else 'image/jpeg'
+        resp = HttpResponse(data, content_type=content_type)
+        resp['Cache-Control'] = 'public, max-age=300'
+        resp['X-Content-Type-Options'] = 'nosniff'
+        return resp

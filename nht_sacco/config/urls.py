@@ -2,13 +2,12 @@
 Root URL Configuration for NHT-SMS.
 """
 
-from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 from django.http import JsonResponse
 from django.views.generic import RedirectView
-from nht_sacco.apps.vehicles.views import VehicleQRVerificationView
+from nht_sacco.apps.vehicles.views import VehicleQRVerificationView, ComplianceCardPublicVerifyView
 from nht_sacco.apps.payments.views import MPesaCallbackView
 from nht_sacco.apps.api.views_auth import SpaIndexView
 
@@ -35,17 +34,14 @@ def health_ready(request):
         'service': 'NHT-SMS',
     }, status=status_code)
 
-admin.site.site_header = "Northern Highways Transporters SACCO"
-admin.site.site_title = "NHT-SMS Admin"
-admin.site.index_title = "Enterprise Core Administration"
-
 urlpatterns = [
     # Health checks
     path('health/live/', health_live, name='health-live'),
     path('health/ready/', health_ready, name='health-ready'),
 
-    # Admin portal
-    path('admin/', admin.site.urls),
+    # Unified Material UI Admin Dashboard (replaces Django Core Admin)
+    path('admin/', SpaIndexView.as_view(is_admin_portal=True), name='admin_index'),
+    path('admin/<path:route>/', SpaIndexView.as_view(is_admin_portal=True), name='admin_route'),
 
     # Authentication & User Accounts
     path('accounts/', include('nht_sacco.apps.accounts.urls', namespace='accounts')),
@@ -56,6 +52,7 @@ urlpatterns = [
     # Fleet & Public QR Verification
     path('vehicles/', include('nht_sacco.apps.vehicles.urls', namespace='vehicles')),
     path('verify/vehicle/<uuid:qr_token>/', VehicleQRVerificationView.as_view(), name='vehicle_public_verify'),
+    path('verify/compliance/<str:token>/', ComplianceCardPublicVerifyView.as_view(), name='compliance_card_public_verify'),
 
     # Billing & Financial Payments
     path('billing/', include('nht_sacco.apps.billing.urls', namespace='billing')),

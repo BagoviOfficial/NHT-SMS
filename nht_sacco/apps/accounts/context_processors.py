@@ -1,32 +1,37 @@
-from nht_sacco.apps.integrations.services import ConfigurationService
+from nht_sacco.config.mui import get_active_branding_payload
 
 
 def brand_context(request):
     """
-    Exposes Northern Highways Transporters brand identity and role flags to all templates.
-    Dynamically loads brand details, color palettes and operational flags from ConfigurationService.
+    Exposes Northern Highways Transporters brand identity and role flags.
+    Delegates branding lookup to `get_active_branding_payload` to avoid duplication.
     """
     user = request.user if hasattr(request, 'user') else None
+    branding = get_active_branding_payload()
+    logo_url = f"{branding['logo_url']}?v={branding['branding_version']}" if branding['logo_url'] else ''
+    authed = bool(user and user.is_authenticated)
+
     return {
-        'BRAND_NAME': ConfigurationService.get_str('app.name', 'Northern Highways Transporters SACCO'),
-        'BRAND_SHORT': ConfigurationService.get_str('app.short_name', 'NHT-SMS'),
-        'BRAND_NAVY': ConfigurationService.get_str('app.brand_navy', '#10315C'),
-        'BRAND_BLUE': ConfigurationService.get_str('app.brand_blue', '#1B4A8A'),
-        'BRAND_ORANGE': ConfigurationService.get_str('app.brand_orange', '#FF8A00'),
+        'BRAND_NAME': branding['sacco_name'],
+        'BRAND_LEGAL_NAME': branding['legal_name'],
+        'BRAND_SHORT': branding['short_name'],
+        'BRAND_NAVY': branding['primary_color'],
+        'BRAND_BLUE': branding['brand_blue'],
+        'BRAND_ORANGE': branding['secondary_color'],
+        'BRAND_LOGO_URL': logo_url,
+        'BRAND_FOOTER': branding['footer_text'],
         'BRAND_WHITE': '#FFFFFF',
-        'DEFAULT_CURRENCY': ConfigurationService.get_str('business.currency', 'KES'),
-        'is_management': user.is_authenticated and user.is_management_staff if user else False,
-        'is_secretary': user.is_authenticated and getattr(user, 'is_secretary', False) if user else False,
-        'is_chairman': user.is_authenticated and getattr(user, 'is_chairman', False) if user else False,
-        'is_field_officer': user.is_authenticated and getattr(user, 'is_field_officer', False) if user else False,
-        'is_finance': user.is_authenticated and user.is_financial_staff if user else False,
-        'is_compliance': user.is_authenticated and user.is_compliance_staff if user else False,
-        'is_renewal': user.is_authenticated and user.is_renewal_staff if user else False,
-        'is_auditor': user.is_authenticated and user.is_auditor if user else False,
-        'is_member': user.is_authenticated and user.is_member if user else False,
-        'is_driver': user.is_authenticated and getattr(user, 'is_driver', False) if user else False,
-        'is_system_admin': user.is_authenticated and (user.is_superuser or getattr(user, 'role', '') == 'SUPER_ADMIN') if user else False,
-        'user_role_badge': getattr(user, 'role_badge_color', 'secondary') if user and user.is_authenticated else 'secondary',
-        'user_role_icon': getattr(user, 'role_icon', 'person') if user and user.is_authenticated else 'person',
-        'dashboard_url': getattr(user, 'dashboard_url', '/accounts/login/') if user and user.is_authenticated else '/accounts/login/',
+        'DEFAULT_CURRENCY': branding['currency'],
+        'is_management': authed and user.is_management_staff,
+        'is_secretary': authed and getattr(user, 'is_secretary', False),
+        'is_chairman': authed and getattr(user, 'is_chairman', False),
+        'is_field_officer': authed and getattr(user, 'is_field_officer', False),
+        'is_finance': authed and user.is_financial_staff,
+        'is_compliance': authed and user.is_compliance_staff,
+        'is_renewal': authed and user.is_renewal_staff,
+        'is_auditor': authed and user.is_auditor,
+        'is_member': authed and user.is_member,
+        'is_driver': authed and getattr(user, 'is_driver', False),
+        'is_system_admin': authed and (user.is_superuser or getattr(user, 'role', '') == 'SUPER_ADMIN'),
+        'dashboard_url': getattr(user, 'dashboard_url', '/accounts/login/') if authed else '/accounts/login/',
     }

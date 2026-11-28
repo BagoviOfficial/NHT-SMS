@@ -8,6 +8,7 @@ export function MaterialIcon({ name, fontSize = 'small', color, sx = {} }) {
 
 const STATUS_COLOR_MAP = {
     ACTIVE: 'success',
+    VALID: 'success',
     PAID: 'success',
     SUCCESS: 'success',
     VERIFIED: 'success',
@@ -26,8 +27,11 @@ const STATUS_COLOR_MAP = {
     INVOICED: 'info',
     SUBMITTED: 'info',
     DOC_UPLOADED: 'info',
+    SUPERSEDED: 'info',
     DEGRADED: 'warning',
     SUSPENDED: 'error',
+    REVOKED: 'error',
+    INVALID: 'error',
     REJECTED: 'error',
     FAILED: 'error',
     DENIED: 'error',
@@ -35,6 +39,7 @@ const STATUS_COLOR_MAP = {
     NON_COMPLIANT: 'error',
     DOWN: 'error',
     OPEN: 'warning',
+    UNCONFIGURED: 'warning',
     CLOSED: 'default',
     CANCELLED: 'default',
 };
@@ -132,12 +137,14 @@ export function ResponsiveDataGrid({
                             onChange=${(e) => onSearchChange(e.target.value)}
                             placeholder=${searchPlaceholder}
                             sx=${{ minWidth: { sm: 260 } }}
-                            InputProps=${{
-                                startAdornment: html`
-                                    <${MUI.InputAdornment} position="start">
-                                        <${MaterialIcon} name="search" />
-                                    </${MUI.InputAdornment}>
-                                `,
+                            slotProps=${{
+                                input: {
+                                    startAdornment: html`
+                                        <${MUI.InputAdornment} position="start">
+                                            <${MaterialIcon} name="search" />
+                                        </${MUI.InputAdornment}>
+                                    `,
+                                },
                             }}
                         />
                     ` : html`<span />`}
@@ -156,7 +163,7 @@ export function ResponsiveDataGrid({
             ` : isDesktop ? html`
                 <${MUI.TableContainer}>
                     <${MUI.Table} size="small">
-                        <${MUI.TableHead} sx=${{ bgcolor: '#F8FAFC' }}>
+                        <${MUI.TableHead} sx=${{ bgcolor: (t) => (t.palette.mode === 'dark' ? 'rgba(255,255,255,0.04)' : '#F8FAFC') }}>
                             <${MUI.TableRow}>
                                 ${columns.map((col) => html`
                                     <${MUI.TableCell}
